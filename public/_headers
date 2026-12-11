@@ -4,6 +4,12 @@
   Cache-Control: public, max-age=31536000, immutable
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
+/favicon.svg
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/favicon-32x32.png
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
+/apple-touch-icon.png
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
 # Unlisted page, shared only by link (14 Oct 2026): the same noindex, nofollow as its robots meta tag
 /lead-partners
   X-Robots-Tag: noindex, nofollow

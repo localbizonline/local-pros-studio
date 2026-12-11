@@ -108,5 +108,20 @@ await writeFile(
     .join('\n')}\n</urlset>\n`,
 );
 await writeFile(path.join(dist, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${SITE_URL}/sitemap.xml\n`);
+
+// Normalize dist/_redirects for Cloudflare Workers Static Assets (strip Netlify's "!" force
+// suffix and drop the catch-all "/* /spa.html 200", which worker/index.ts handles as fallback).
+try {
+  const rawRedirects = await readFile(path.join(dist, '_redirects'), 'utf8');
+  const cfRedirects = rawRedirects
+    .split('\n')
+    .filter((line) => !/^\s*\/\*\s+\/spa\.html\s+200\b/.test(line))
+    .map((line) => line.replace(/(\s+\d{3})!(\s*)$/, '$1$2'))
+    .join('\n');
+  await writeFile(path.join(dist, '_redirects'), cfRedirects);
+} catch {
+  // No _redirects file present.
+}
+
 await rm(serverDir, { recursive: true, force: true });
 console.log(`sitemap.xml: ${sitemap.length} pages`);
