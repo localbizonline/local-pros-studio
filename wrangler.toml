@@ -1,0 +1,22 @@
+name = "local-pros-studio"
+main = "worker/index.ts"
+compatibility_date = "2024-12-01"
+
+[assets]
+directory = "dist"
+binding = "ASSETS"
+html_handling = "drop-trailing-slash"
+not_found_handling = "none"
+run_worker_first = [
+  "/api/*",
+  "/.netlify/functions/*",
+  "/go/website-design",
+  "/go/website-design/",
+  "/go/websites",
+  "/go/websites/",
+  "/go/websites-for/*",
+]
+
+[[routes]]
+pattern = "studio.localpros.co.za"
+custom_domain = true
