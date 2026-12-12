@@ -91,6 +91,7 @@ export const useReputationReviews = () => {
     const loadReviews = async () => {
       try {
         const response = await fetch(WIDGET_URL);
+        if (!response.ok) return;
         const html = await response.text();
         const data = parseWidgetData(html);
 
@@ -101,6 +102,8 @@ export const useReputationReviews = () => {
         setReviews(data.reviews.filter((review) => review.comment?.trim()));
         setWriteReviewLink(data.templateData.locationReviewLink ?? null);
         setSummary({ total: data.aggregateData.totalReviews, rating: data.aggregateData.totalRating });
+      } catch {
+        // Keep the Google link available when the optional review feed is offline.
       } finally {
         if (isMounted) {
           setIsLoading(false);

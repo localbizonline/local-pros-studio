@@ -219,8 +219,8 @@ export default function WhatsAppChatbot() {
               <div>
                 <h2 className="dd-h2" id="wac-reviews-title">More Google reviews, automatically</h2>
                 <p>
-                  The same WhatsApp chat asks every happy {REVIEW_PEOPLE[typeKey] ?? 'customer'} for a Google review.
-                  One tap opens your Google profile, ready to rate, with a friendly reminder if they forget.
+                  Every {REVIEW_PEOPLE[typeKey] ?? 'customer'} gets the same Google review link in the WhatsApp chat.
+                  One tap opens your Google profile. If they forget, the chatbot sends a friendly reminder.
                 </p>
                 <p>We set it up with your chatbot. More reviews help new {REVIEW_PEOPLE[typeKey] ?? 'customer'}s find and trust {type.org} on Google.</p>
                 <p><Link className="wac-link" to="/reviews">How our Google review service works</Link></p>
