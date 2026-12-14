@@ -372,12 +372,14 @@ const gateText = (body: Record<string, unknown>) => {
 const startedText = (body: Record<string, unknown>) =>
   [`👀 Someone started using the chat on ${pageLabel(body)} (${planLabel(body)}).`, fromAdsLine(body), "No details yet. You'll get another message if they leave them."].filter(Boolean).join('\n');
 
-const leadText = (body: Record<string, unknown>, fields: Record<string, unknown>, recordId: string | null) => {
+const leadText = (body: Record<string, unknown>, fields: Record<string, unknown>, recordId: string | null, bot: BotResult | null = null) => {
   const rating = fields[F.gbpReviewScore];
   const reviews = fields[F.gbpReviewCount];
   return [
     `🟢 New website lead: ${fields[F.companyName]}`,
     `From ${pageLabel(body)} (${planLabel(body)})`,
+    botLine(bot),
+    stepsFrom(body).includes('requested') && manualFollowUp(bot) && `👉 WhatsApp them. ${sendWhat(body)}`,
     fromAdsLine(body),
     text(body.businessType, 120) && `They picked: ${text(body.businessType, 120)}`,
     needOf(body) && `Wants most: ${needOf(body)}`,
@@ -395,7 +397,6 @@ const leadText = (body: Record<string, unknown>, fields: Record<string, unknown>
       ? "Business name not given yet: you'll get another message if they add it."
       : body.mode === 'manual' && 'Not found on Google (typed their details).',
     ...answersFrom(body).map((a) => a.text),
-    stepsFrom(body).includes('requested') && `👉 WhatsApp them. ${sendWhat(body)}`,
     stepsFrom(body).includes('picked') && !stepsFrom(body).includes('confirmed') && !stepsFrom(body).includes('requested') && body.offer !== 'examples' && "Picked on Google, not confirmed yet. You'll get another message if they press send.",
     stepsFrom(body).includes('picked') && body.offer === 'examples' && !stepsFrom(body).includes('requested') && "Picked on Google. You'll get another message if they leave their WhatsApp number.",
     recordId ? `Airtable: https://airtable.com/apppibpiqC6qVlHK1/tblR0KVFuAsG69AuN/${recordId}` : 'Not saved to Airtable (error). Details above.',
@@ -459,7 +460,7 @@ const requestedText = (body: Record<string, unknown>, fields: Record<string, unk
   [
     isStart(body)
       ? `🚀 ${fields[F.companyName]} wants to get started (${body.plan === 'package' ? 'R2,500 package' : 'website'}): WhatsApp them now.`
-      : bot?.status === 'scheduled'
+      : !manualFollowUp(bot)
       ? `📨 ${fields[F.companyName]} wants ${examplesWhat(body)}.`
       : `📨 ${fields[F.companyName]} wants ${examplesWhat(body)}: WhatsApp them now.`,
     botLine(bot),
@@ -469,7 +470,7 @@ const requestedText = (body: Record<string, unknown>, fields: Record<string, unk
     priceShown(body) && `Price shown: ${priceShown(body)}${servicesOf(body) ? ` (${servicesOf(body)} services)` : ''}`,
     text(body.contactName, 60) && `Name: ${text(body.contactName, 60)}`,
     fields[F.mobile] && `WhatsApp: ${fields[F.mobile]}`,
-    bot?.status !== 'scheduled' && sendWhat(body),
+    manualFollowUp(bot) && sendWhat(body),
     `Airtable: https://airtable.com/apppibpiqC6qVlHK1/tblR0KVFuAsG69AuN/${recordId}`,
   ]
     .filter(Boolean)
@@ -493,12 +494,18 @@ const sast = (iso: string) =>
   new Intl.DateTimeFormat('en-ZA', { timeZone: 'Africa/Johannesburg', weekday: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
 const BOT_SKIPPED: Record<string, string> = {
   existing_conversation: "they're already in a chat with Ashley's number",
-  opted_out: 'they asked us before to stop WhatsApping them',
-  opener_already_sent: 'the bot already messaged them, before this change',
 };
+const manualFollowUp = (bot: BotResult | null) =>
+  bot?.status !== 'scheduled' && !['opted_out', 'opener_already_sent', 'opener_already_scheduled'].includes(bot?.reason || '');
+
 const botLine = (bot: BotResult | null) => {
   if (!bot) return '';
-  if (bot.status === 'scheduled' && bot.send_at) return `🤖 Ashley's bot will WhatsApp them at about ${sast(bot.send_at)}: 2 quick questions, then it makes their samples. No need to message them.`;
+  if (bot.reason === 'opted_out') return 'They opted out. Do not WhatsApp them.';
+  if (bot.reason === 'opener_already_sent') return 'The bot already messaged them. Check the conversation before following up.';
+  if (bot.status === 'scheduled' || bot.reason === 'opener_already_scheduled') {
+    const time = bot.send_at && Number.isFinite(Date.parse(bot.send_at)) ? ` for ${sast(bot.send_at)}` : '';
+    return `🤖 Website message scheduled${time}. Check the chat for delivery before following up.`;
+  }
   const why = bot.status === 'skipped' ? BOT_SKIPPED[bot.reason || ''] || bot.reason : 'the bot could not be reached';
   return `⚠️ The bot will NOT WhatsApp them (${why}).`;
 };
@@ -740,7 +747,7 @@ export default async (request: Request, context?: Context) => {
     // The examples chat creates the record with their number: it can go straight to the bot
     const bot = id ? await tellSamplesBot(body, fields, id) : null;
     if (id) await reportInBackground(context, newSteps(body, fields, id, null));
-    await sendAlert('lead', [leadText(body, fields, id), botLine(bot)].filter(Boolean).join('\n'));
+    await sendAlert('lead', leadText(body, fields, id, bot));
     return json({ ok: true, record: id ? { id, pass: await passFor(id, token) } : null }, 200);
   } catch (err) {
     console.error('Airtable request error', err instanceof Error ? err.message : String(err));

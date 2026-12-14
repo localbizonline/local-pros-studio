@@ -729,7 +729,9 @@ export default function SiteChat({
       picked={chat.picked}
       typeDetails={chat.typeDetails}
       prices={chat.prices}
-      onClose={() => setChat((c) => ({ ...c, open: false }))}
+      onClose={(completed) => setChat((c) => completed
+        ? { open: false, session: 0, modal: false, focusSearch: false }
+        : { ...c, open: false })}
       onExpand={() => setChat((c) => (c.modal ? c : { ...c, modal: true }))}
       trackPrefix={`${trackPrefix}_${chat.prices ? 'prices' : chat.offer || chat.plan || 'demo'}`}
     />
@@ -775,7 +777,7 @@ function ChatWindow({
   open: boolean;
   modal: boolean;
   focusSearch: boolean;
-  onClose: () => void;
+  onClose: (completed: boolean) => void;
   // Picked in a search box on the page (DemoSearchBox): the chat starts at "Is this your business?"
   picked?: Business;
   // "Not on Google?" under the search box on the page: start at the typed details
@@ -786,6 +788,7 @@ function ChatWindow({
   onExpand: () => void;
   trackPrefix: string;
 }) {
+  const sent = useRef(false);
   const visible = useVisibleArea(open && modal);
   // The plan from the button, or the one they pick in the prices opening; the usual chat waits until it's picked
   const [pickedPlan, setPickedPlan] = useState<ChatPlan>();
@@ -843,13 +846,13 @@ function ChatWindow({
   useEffect(() => {
     if (!open) return;
     track(`${trackPrefix}_shown`);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose(sent.current);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose, trackPrefix]);
 
-  const href = whatsAppLink(chatMessage(page, plan, offer, business, name, link, whatsApp, answers));
   const typedMobile = normaliseMobile(numberInput);
+  const href = whatsAppLink(chatMessage(page, plan, offer, business, name, link, business ? whatsApp : typedMobile, answers));
   const googleMobile = business ? normaliseMobile(business.phone) : '';
   // We can reach them: a confirmed business with a number, or typed details with a valid number
   const haveContact = (!!business && !!whatsApp) || (typeByHand && !business && !!name.trim() && !!typedMobile);
@@ -912,7 +915,7 @@ function ChatWindow({
   }, [modal, open]);
 
   const close = () => {
-    onClose();
+    onClose(sent.current);
     track(`${trackPrefix}_closed`);
   };
 
@@ -1221,6 +1224,7 @@ function ChatWindow({
             track(`${trackPrefix}_whatsapp`);
             capture('site_chat_sent', { page, plan: plan || 'demo', offer, how: business ? 'google' : 'typed' });
             // Updates the record made when they picked their business, or creates it for typed details
+            sent.current = true;
             saveLead(business ? ['sent'] : ['typed', 'sent'], leadNow());
           }}
           className={`flex w-full items-center justify-center gap-2 rounded-full px-5 py-3 font-display text-[15px] font-extrabold ${

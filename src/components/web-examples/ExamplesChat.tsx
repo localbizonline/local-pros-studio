@@ -176,7 +176,6 @@ const VARIANTS = {
     nudge: { wait: 'after-hero', title: 'Social media posts for your industry', text: 'Tap your industry: your price shows in seconds, and we WhatsApp you examples of posts for businesses like yours.', button: 'Get my price', label: 'Social media posts for your industry' },
   },
 };
-type VariantConfig = (typeof VARIANTS)[ChatVariant];
 
 // The category-first ads pages (ads-gate/AdsGate.tsx) leave the R290 a month out of the price screen: Ashley
 // covers hosting when she quotes (Jeremy, 18 Oct 2026). Every other page keeps it.
@@ -312,8 +311,12 @@ function Nudge({ variant, blocked, onOpen }: { variant: ChatVariant; blocked: bo
       /* storage blocked: show it once per page load */
     }
     let done = false;
+    const pricingVisible = () => {
+      const rect = document.getElementById('pricing')?.getBoundingClientRect();
+      return rect && rect.top < window.innerHeight && rect.bottom > 0;
+    };
     const trigger = () => {
-      if (done || blockedRef.current) return;
+      if (done || blockedRef.current || pricingVisible()) return;
       done = true;
       try {
         sessionStorage.setItem(key, '1');
@@ -322,7 +325,6 @@ function Nudge({ variant, blocked, onOpen }: { variant: ChatVariant; blocked: bo
       }
       setShow(true);
       capture('examples_nudge', { action: 'shown', page: cfg.page });
-      cleanup();
     };
     // Arrived on a section (a Google Ads sitelink such as #pricing, 13 Oct 2026): no pop-up until they've scrolled
     // half a screen themselves, so the page's own jump to the section doesn't count and they see what they asked for
@@ -332,6 +334,14 @@ function Nudge({ variant, blocked, onOpen }: { variant: ChatVariant; blocked: bo
       if (ownScrollFrom === null) ownScrollFrom = window.scrollY;
     };
     const onScroll = () => {
+      // Once pricing is in view the slide-up can cover the plan buttons on phones.
+      if (done) {
+        if (pricingVisible()) {
+          setShow(false);
+          cleanup();
+        }
+        return;
+      }
       if (fromLink && (ownScrollFrom === null || Math.abs(window.scrollY - ownScrollFrom) < window.innerHeight / 2)) return;
       if (cfg.nudge.wait === 'timer') {
         const max = document.documentElement.scrollHeight - window.innerHeight;
@@ -343,6 +353,7 @@ function Nudge({ variant, blocked, onOpen }: { variant: ChatVariant; blocked: bo
     };
     // They opened the site chat (a hero button) or tapped WhatsApp: no pop-up this visit
     const stop = () => {
+      cleanup();
       blockedRef.current = true;
       setShow(false);
     };
@@ -438,10 +449,17 @@ export function IndustryRows({ onPick }: { onPick: (g: Group) => void }) {
 
 // page: tags the leads by door when one variant runs on two (the ads copy /go/website-design sends 'website-design')
 // nudge: false leaves out the "Not sure where to start?" pop-up, for pages selling one fixed package (/7-day-website)
-export default function ExamplesChat({ variant = 'website', page, nudge = true }: { variant?: ChatVariant; page?: ChatPage; nudge?: boolean }) {
+type ChatProps = { variant?: ChatVariant; page?: ChatPage; nudge?: boolean };
+
+export default function ExamplesChat(props: ChatProps) {
+  const [session, setSession] = useState(0);
+  return <Enquiry key={session} {...props} nudge={session === 0 && props.nudge !== false} onFinish={() => setSession(session + 1)} />;
+}
+
+function Enquiry({ variant = 'website', page, nudge, onFinish }: ChatProps & { onFinish: () => void }) {
   // The Google Ads pages talk to Ashley on her own number, like the rest of those pages (Jeremy, 20 Oct 2026),
   // so an ad visitor's chat can be followed from the tap to the conversation (src/adWhatsApp.ts)
-  const cfg: VariantConfig = page ? { ...VARIANTS[variant], page, ...(page === 'website-gate' ? GATE_PRICE_NOTE : {}) } : VARIANTS[variant];
+  const cfg = page ? { ...VARIANTS[variant], page, ...(page === 'website-gate' ? GATE_PRICE_NOTE : {}) } : VARIANTS[variant];
   const step = (name: string, p: Record<string, string | undefined> = {}) => capture('examples_chat_step', { step: name, page: cfg.page, ...p });
   const [open, setOpen] = useState(false);
   const [need, setNeed] = useState<Need | null>(null);
@@ -463,10 +481,10 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
   const [from, setFrom] = useState('');
   const [start, setStart] = useState<StartPlan | null>(null);
   // Who WhatsApps them: Ashley handles website, reviews and social leads from her number (Jeremy, 15 Oct 2026), Tyran the package
-  const who = (start ?? need?.plan ?? cfg.plan) === 'package' ? 'Tyran' : 'Ashley';
+  const plan = start ?? need?.plan ?? cfg.plan;
+  const who = plan === 'package' ? 'Tyran' : 'Ashley';
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<LeadResult | null>(null);
-  const plan = start ?? need?.plan ?? cfg.plan;
   const talkNowUrl = page === 'website-gate' ? ashleyWhatsAppLink('Hi Ashley, I’d like a quote for a website.')
     : whatsAppLink(plan === 'social' ? 'Hi, I’d like social media post examples and pricing.'
       : plan === 'reviews' ? 'Hi, I’d like help getting Google reviews.'
@@ -524,7 +542,7 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
       setFrom(o.from);
       step('opened', { from: o.from, group: o.group, sub: o.sub, start: o.start });
       // A price button: straight to their number, unless they're already part-way through
-      if (o.start && (stage === 'group' || stage === 'done')) {
+      if (o.start && stage === 'group') {
         setStart(o.start);
         // From a category page (ads-gate/AdsGate.tsx) the type of business is known, so the lead keeps it. The
         // questions and the price stay hidden in this short chat (!start below): the team confirms the price.
@@ -575,6 +593,11 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
       el.scrollTo({ top, behavior: reducedMotion() ? 'auto' : 'smooth' });
     });
   }, [stage, typing, open, matches.length, error, result, saving]);
+
+  // Keep unfinished answers when closed. A completed enquiry owns its own CRM record.
+  useEffect(() => {
+    if (!open && stage === 'done' && !saving) onFinish();
+  }, [open, stage, saving, onFinish]);
 
   // Escape closes; the page behind doesn't scroll while the chat is open
   useEffect(() => {

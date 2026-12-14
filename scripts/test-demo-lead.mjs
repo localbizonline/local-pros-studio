@@ -9,7 +9,10 @@ const alerts = [];
 const writes = [];
 let saved;
 let failure;
+let botReply;
 globalThis.fetch = async (url, init) => {
+  if (url === env.BOT_NEW_LEAD_URL) return Response.json(botReply);
+  if (url === 'https://bot.test/webhook/website-event') return Response.json({ ok: true });
   if (url === env.WEBSITE_LEAD_ALERT_URL) {
     alerts.push(JSON.parse(init.body).text);
     return Response.json({ ok: true });
@@ -47,4 +50,21 @@ failure = true;
 assert.equal((await submit()).status, 502);
 assert.equal(writes.length, 5);
 assert.match(alerts.at(-1), /Not saved to Airtable/);
-console.log('Lead create, update, source fallback, authentication and failure alert passed.');
+failure = false;
+Object.assign(env, {
+  BOT_NEW_LEAD_URL: 'https://bot.test/webhook/new-lead', BOT_NEW_LEAD_SECRET: 'test',
+  SAMPLES_BOT_ON: 'true', DEMO_BOT_SESSION_ID: 'ashley',
+});
+for (const [reply, expected] of [
+  [{ status: 'scheduled', send_at: '2026-12-14T10:30:00Z' }, /message scheduled/],
+  [{ status: 'skipped', reason: 'opted_out' }, /Do not WhatsApp/],
+  [{ status: 'skipped', reason: 'opener_already_sent' }, /already messaged/],
+  [{ status: 'skipped', reason: 'opener_already_scheduled' }, /message scheduled/],
+  [{ status: 'skipped', reason: 'existing_conversation' }, /👉 WhatsApp them/],
+]) {
+  botReply = reply;
+  assert.equal((await submit({ page: 'web-design', plan: 'website', price: 'R6,500' })).status, 200);
+  assert.match(alerts.at(-1), expected);
+  if (reply.reason !== 'existing_conversation') assert.doesNotMatch(alerts.at(-1), /👉 WhatsApp them/);
+}
+console.log('Lead saves, source fallback, authentication, failure and bot alerts passed.');
