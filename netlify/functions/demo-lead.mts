@@ -145,7 +145,7 @@ const noteFor = (body: Record<string, unknown>) => {
     type ? `Type of business (they picked): ${type}.` : '',
     need ? `What would help most: ${need}.` : '',
     servicesOf(body) ? `Services they offer: ${servicesOf(body)}.` : '',
-    priceShown(body) ? `Price shown in the chat: ${priceShown(body)} (plus R290 a month hosting and updates).` : '',
+    priceShown(body) ? `Price shown in the chat: ${priceShown(body)}${body.plan === 'website' ? ' (plus R290 a month hosting and updates)' : ''}.` : '',
     contact ? `Name: ${contact}.` : '',
     steps.length ? `So far: ${steps.join(', ')}.` : '',
   ]
@@ -174,6 +174,26 @@ const F = {
   fromAds: 'fldFAHg1WBycnFOst',
   adClick: 'fldQf6vuORI49QB71',
 } as const;
+
+// A records-only token may not be allowed to add a new page tag. The note still
+// identifies the page. Only retry an explicit rejection, never an ambiguous create.
+async function writeLead(token: string, fields: Record<string, unknown>, recordId?: string) {
+  const write = (values: Record<string, unknown>) => fetch(recordId ? `${AIRTABLE_URL}/${recordId}` : AIRTABLE_URL, {
+    method: recordId ? 'PATCH' : 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(recordId ? { fields: values, typecast: true } : { records: [{ fields: values }], typecast: true }),
+  });
+  const response = await write(fields);
+  const source = fields[F.source];
+  if (response.status === 422 && Array.isArray(source) && source.length > 1) {
+    const rejection = await response.clone().text();
+    if (rejection.includes('INVALID_MULTIPLE_CHOICE_OPTIONS')) {
+      console.warn('Unconfigured CRM source tag', source[1]);
+      return write({ ...fields, [F.source]: ['Website'] });
+    }
+  }
+  return response;
+}
 
 const allowedOrigin = (origin: string) =>
   origin === 'https://studio.localpros.co.za' ||
@@ -667,11 +687,7 @@ export default async (request: Request, context?: Context) => {
       // Read what it was, so the alerts only go out for a new business or a first send
       const before = await fetch(`${AIRTABLE_URL}/${recordId}?returnFieldsByFieldId=true`, { headers: { Authorization: `Bearer ${token}` } });
       const old = before.ok ? (((await before.json()) as { fields?: Record<string, unknown> }).fields ?? {}) : {};
-      const res = await fetch(`${AIRTABLE_URL}/${recordId}`, {
-        method: 'PATCH',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fields, typecast: true }),
-      });
+      const res = await writeLead(token, fields, recordId);
       if (!res.ok) {
         console.error('Airtable update failed', res.status, (await res.text()).slice(0, 1000));
         return json({ ok: false, error: 'server' }, 502);
@@ -713,11 +729,7 @@ export default async (request: Request, context?: Context) => {
   }
 
   try {
-    const res = await fetch(AIRTABLE_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ records: [{ fields }], typecast: true }),
-    });
+    const res = await writeLead(token, fields);
     if (!res.ok) {
       console.error('Airtable create failed', res.status, (await res.text()).slice(0, 1000));
       await sendAlert('lead', leadText(body, fields, null));

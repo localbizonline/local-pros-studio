@@ -195,35 +195,44 @@ const postLead = (body: Record<string, unknown>) => {
 export type LeadStep = 'picked' | 'confirmed' | 'number' | 'typed' | 'answered' | 'sent' | 'requested';
 // The examples chat (../web-examples/ExamplesChat.tsx) saves leads the same way, with its own offer
 export type LeadOffer = ChatOffer | 'examples';
+export type LeadResult = 'saved' | 'preview' | 'failed' | 'partial';
+
 export const useLeadRecord = (page: ChatPage, plan?: ChatPlan, offer?: LeadOffer) => {
   const record = useRef<{ id: string; pass: string } | null>(null);
   const steps = useRef<LeadStep[]>([]);
   // One request at a time, so an update never overtakes the create it depends on
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  return (newSteps: LeadStep[], lead: Record<string, unknown>) => {
-    if (isTeamDevice()) return;
+  const queue = useRef<Promise<LeadResult>>(Promise.resolve('preview'));
+  return (newSteps: LeadStep[], lead: Record<string, unknown>): Promise<LeadResult> => {
+    if (isTeamDevice()) return Promise.resolve('preview');
     // Picking a business (again) or typing details starts the story over: earlier steps were for another listing
     const restart = newSteps.includes('picked') || (newSteps.includes('typed') && !steps.current.includes('typed'));
     steps.current = restart ? [...newSteps] : [...new Set([...steps.current, ...newSteps])];
     const body = { kind: 'lead', page, plan, offer, steps: steps.current, adClick: adClick(), ...lead };
-    queue.current = queue.current.then(async () => {
+    queue.current = queue.current.then(async (): Promise<LeadResult> => {
+      const failure = record.current ? 'partial' : 'failed';
       try {
         const res = await fetch('/api/demo-lead', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(record.current ? { ...body, recordId: record.current.id, pass: record.current.pass } : body),
           keepalive: true,
+          signal: AbortSignal.timeout?.(25000),
         });
-        const data = (await res.json()) as { dryRun?: boolean; record?: { id: string; pass: string } | null };
+        if (!res.ok) return failure;
+        const data = (await res.json()) as { ok?: boolean; dryRun?: boolean; record?: { id: string; pass: string } | null };
+        if (data.dryRun) return 'preview';
+        if (!data.ok) return failure;
         if (!record.current && data.record?.id && data.record.pass) {
           record.current = data.record;
           // The lead now exists in Airtable: count it in Google Ads (test sites only dry-run, so they don't count)
-          if (!data.dryRun) countDemoLead();
+          countDemoLead();
         }
+        return record.current ? 'saved' : 'failed';
       } catch {
-        /* the WhatsApp message still carries the details */
+        return failure;
       }
     });
+    return queue.current;
   };
 };
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ArrowLeft, Check, ChevronRight, SendHorizontal, X } from 'lucide-react';
 import { GROUPS, SITES, groupById, type Group, type Site, type Sub } from './catalogue';
 import { MAPS_KEY, searchGoogle, type Business } from '../demo-popup/googleSearch';
-import { notifyStarted, useLeadRecord } from '../demo-popup/DemoPopup';
+import { notifyStarted, useLeadRecord, type LeadResult } from '../demo-popup/DemoPopup';
 import { capture } from '../../analytics';
 import { WHATSAPP_MESSAGES, ashleyWhatsAppLink, whatsAppLink } from '../../whatsapp';
 import { OPEN_CHAT_EVENT, type ChatPage, type ChatPlan } from '../demo-popup/openSiteChat';
@@ -16,7 +16,7 @@ import socialPost from '../../assets/images/clients/posts-dfy/rj-master-plumbers
 // progress bar, and no examples or prices in the chat itself ("the point is to WhatsApp them"):
 //   1. type of business (7 rows)  2. the closest type  3. name + WhatsApp number ("Send me the designs": the lead is
 //   saved here)  4. "what's your business called?" (Google check behind the scenes; "Is it one of these?" only for
-//   close matches), then "On its way. Ashley from our team will WhatsApp you…" (Tyran for the package).
+//   close matches), then a receipt after the save succeeds (Tyran for the package).
 // The team sends the examples by hand (alert to Jeremy and Ashley, netlify/functions/demo-lead.mts, offer "examples").
 // One Airtable record per chat: created at step 3, then updated with the business (the Google box rule).
 // Every step is counted in PostHog (examples_chat_step) to see where people leave.
@@ -73,9 +73,8 @@ const VARIANTS = {
     extra: null as null | 'need' | 'services',
     showPrice: false,
     price: null as null | ((g: Group, services: string | null) => string),
-    priceNote: (_g: Group) => '',
+    priceNote: () => '',
     packageLine: null as ReactNode,
-    onTheWay: (_plural: string) => '',
     doneTail: 'and our prices',
     intro: 'Hi 👋 Let’s find popular website designs for your industry.',
     promise: (plural: string, g: Group) =>
@@ -93,9 +92,8 @@ const VARIANTS = {
     extra: 'need' as null | 'need' | 'services',
     showPrice: false,
     price: null as null | ((g: Group, services: string | null) => string),
-    priceNote: (_g: Group) => '',
+    priceNote: () => '',
     packageLine: null as ReactNode,
-    onTheWay: (_plural: string) => '',
     doneTail: 'and our prices',
     intro: 'Hi 👋 Let’s show you our work for businesses like yours.',
     promise: (plural: string) => `Great. We’ll WhatsApp you our work for ${plural}, with our prices.`,
@@ -123,7 +121,6 @@ const VARIANTS = {
         Or get your website <strong>included</strong> in our <strong>R2,500 a month</strong> package, with social media posts and Google review management (12-month plan).
       </>
     ) as ReactNode,
-    onTheWay: (plural: string) => `3 popular designs for ${plural} are on their way to your WhatsApp.`,
     doneTail: 'and your price',
     intro: 'Hi 👋 Let’s get your price and popular designs for your industry.',
     promise: (plural: string, g: Group) =>
@@ -141,13 +138,12 @@ const VARIANTS = {
     extra: null as null | 'need' | 'services',
     showPrice: true,
     price: (() => 'R1,200 a month') as null | ((g: Group, services: string | null) => string),
-    priceNote: (_g: Group) => 'Month to month. Send us your customer’s name and number, and we WhatsApp them your review link.',
+    priceNote: () => 'Month to month. Send us your customer’s name and number, and we WhatsApp them your review link.',
     packageLine: (
       <>
         Or get Google reviews, social media posts <strong>and a website</strong> in our <strong>R2,500 a month</strong> package (12-month plan).
       </>
     ) as ReactNode,
-    onTheWay: (plural: string) => `How we get ${plural} more Google reviews is on its way to your WhatsApp.`,
     doneTail: 'and your price',
     intro: 'Hi 👋 Let’s get your price and show you how we get businesses like yours more Google reviews.',
     promise: (plural: string) => `Great, your price is ready. We’ll also WhatsApp you how we get ${plural} more Google reviews.`,
@@ -164,13 +160,12 @@ const VARIANTS = {
     extra: null as null | 'need' | 'services',
     showPrice: true,
     price: (() => 'R2,000 a month') as null | ((g: Group, services: string | null) => string),
-    priceNote: (_g: Group) => 'Month to month. We make your posts and publish them on Facebook, Instagram and Google.',
+    priceNote: () => 'Month to month. We make your posts and publish them on Facebook, Instagram and Google.',
     packageLine: (
       <>
         Or get social media posts, Google reviews <strong>and a website</strong> in our <strong>R2,500 a month</strong> package (12-month plan).
       </>
     ) as ReactNode,
-    onTheWay: (plural: string) => `Examples of posts for ${plural} are on their way to your WhatsApp.`,
     doneTail: 'and your price',
     intro: 'Hi 👋 Let’s get your price and examples of posts for your industry.',
     promise: (plural: string) => `Great, your price is ready. We’ll also WhatsApp you examples of posts for ${plural}.`,
@@ -446,7 +441,6 @@ export function IndustryRows({ onPick }: { onPick: (g: Group) => void }) {
 export default function ExamplesChat({ variant = 'website', page, nudge = true }: { variant?: ChatVariant; page?: ChatPage; nudge?: boolean }) {
   // The Google Ads pages talk to Ashley on her own number, like the rest of those pages (Jeremy, 20 Oct 2026),
   // so an ad visitor's chat can be followed from the tap to the conversation (src/adWhatsApp.ts)
-  const talkNowUrl = page === 'website-gate' ? ashleyWhatsAppLink('Hi Ashley, I’d like a quote for a website.') : whatsAppLink(WHATSAPP_MESSAGES.webDesign);
   const cfg: VariantConfig = page ? { ...VARIANTS[variant], page, ...(page === 'website-gate' ? GATE_PRICE_NOTE : {}) } : VARIANTS[variant];
   const step = (name: string, p: Record<string, string | undefined> = {}) => capture('examples_chat_step', { step: name, page: cfg.page, ...p });
   const [open, setOpen] = useState(false);
@@ -470,6 +464,13 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
   const [start, setStart] = useState<StartPlan | null>(null);
   // Who WhatsApps them: Ashley handles website, reviews and social leads from her number (Jeremy, 15 Oct 2026), Tyran the package
   const who = (start ?? need?.plan ?? cfg.plan) === 'package' ? 'Tyran' : 'Ashley';
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<LeadResult | null>(null);
+  const plan = start ?? need?.plan ?? cfg.plan;
+  const talkNowUrl = page === 'website-gate' ? ashleyWhatsAppLink('Hi Ashley, I’d like a quote for a website.')
+    : whatsAppLink(plan === 'social' ? 'Hi, I’d like social media post examples and pricing.'
+      : plan === 'reviews' ? 'Hi, I’d like help getting Google reviews.'
+      : plan === 'website' ? WHATSAPP_MESSAGES.webDesign : WHATSAPP_MESSAGES.site);
   const logRef = useRef<HTMLDivElement>(null);
   const saveLead = useLeadRecord(cfg.page, cfg.plan, 'examples');
 
@@ -573,7 +574,7 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
       const top = stage === 'group' || !lastAnswer ? (stage === 'group' ? 0 : bottom) : Math.min(bottom, lastAnswer.offsetTop - 12);
       el.scrollTo({ top, behavior: reducedMotion() ? 'auto' : 'smooth' });
     });
-  }, [stage, typing, open, matches.length, error]);
+  }, [stage, typing, open, matches.length, error, result, saving]);
 
   // Escape closes; the page behind doesn't scroll while the chat is open
   useEffect(() => {
@@ -632,8 +633,9 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
     }
     setError('');
     setMobile(m);
+    setResult(null);
     const who = contactName.trim().slice(0, 60);
-    saveLead(['number', 'requested'], {
+    void saveLead(['number', 'requested'], {
       mode: 'manual',
       name: `${who || 'Website visitor'} (${PLACEHOLDER})`,
       businessType,
@@ -643,7 +645,7 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
       ...(need ? { need: need.id, plan: need.plan } : {}),
       ...(!start && cfg.price && group ? { services: services ?? undefined, price: cfg.price(group, services) } : {}),
       ...(start ? { start: true, plan: start } : {}),
-    });
+    }).then(setResult);
     step('requested', props());
     advance('name');
   };
@@ -657,9 +659,15 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
     ...(!start && cfg.price && group ? { services: services ?? undefined, price: cfg.price(group, services) } : {}),
     ...(start ? { start: true, plan: start } : {}),
   });
-  const finishTyped = (name: string) => {
-    saveLead(['typed', 'number', 'requested'], { mode: 'manual', name, ...lead() });
+  const finish = async (business: Business | string) => {
+    setSaving(true);
     advance('done');
+    const outcome = typeof business === 'string'
+      ? await saveLead(['typed', 'number', 'requested'], { mode: 'manual', name: business, ...lead() })
+      : await saveLead(['picked', 'number', 'requested'], { mode: 'google', ...business, ...lead() });
+    setResult(outcome);
+    setSaving(false);
+    step(outcome === 'saved' ? 'done' : outcome, props());
   };
 
   // Step 4: their business name. Look it up on Google; only ask "Is it one of these?" when something is close.
@@ -683,24 +691,18 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
     setMatches(close);
     step(close.length ? 'matches_shown' : 'no_matches', props());
     if (close.length) advance('matches');
-    else finishTyped(name);
+    else finish(name);
   };
 
   const pickMatch = (b: Business | 'none') => {
     setPicked(b);
     if (b === 'none') {
       step('none_of_these', props());
-      return finishTyped(bizName);
+      return finish(bizName);
     }
     step('match_picked', props());
-    saveLead(['picked', 'number', 'requested'], { mode: 'google', ...b, ...lead() });
-    advance('done');
+    void finish(b);
   };
-
-  useEffect(() => {
-    if (stage === 'done') step('done', props());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stage]);
 
   const latest = (s: Stage) => stage === s && typing;
   const stepsShown = start ? ['contact', 'name'] : progressSteps(!!cfg.extra);
@@ -848,7 +850,7 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
                   <Typing />
                 ) : (
                   <>
-                    <Bot>Thanks{firstName ? ` ${firstName}` : ''}, got it. 👍</Bot>
+                    <Bot>Thanks{firstName ? ` ${firstName}` : ''}.</Bot>
                     {!start && cfg.showPrice && cfg.price && group && (
                       <>
                         <div className="wx-bot wx-price">
@@ -857,8 +859,10 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
                           <span className="wx-price-note">{cfg.priceNote(group)}</span>
                         </div>
                         {cfg.packageLine && <Bot>{cfg.packageLine}</Bot>}
-                        <Bot>{cfg.onTheWay(plural ?? 'businesses like yours')}</Bot>
                       </>
+                    )}
+                    {stage === 'name' && result === 'failed' && (
+                      <Bot>We couldn’t save your number. Enter your business name to try again or <a className="wdl-inline-link" href={talkNowUrl}>WhatsApp us</a>.</Bot>
                     )}
                     <Bot>
                       {start ? 'Last one: ' : cfg.nameAsk}
@@ -900,23 +904,31 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
             )}
 
             {stage === 'done' &&
-              (typing ? (
-                <Typing />
+              (saving || !result || typing ? (
+                <Typing label="Saving your request…" />
               ) : (
                 <>
-                  <div className="wx-bot wx-done">
-                    <span className="wx-done-tick" aria-hidden="true">
-                      <Check size={20} strokeWidth={3} />
-                    </span>
-                    <span>
-                      <strong>On its way</strong>
-                      {start
-                        ? `${who} from our team will WhatsApp you on ${shownNumber} ${START[start].done}`
-                        : `${who} from our team will WhatsApp you on ${shownNumber} with ${cfg.done(plural ?? 'businesses like yours', need)} ${cfg.doneTail}.`}
-                    </span>
-                  </div>
+                  {result === 'preview' ? (
+                    <Bot>Test mode. No lead was saved or sent.</Bot>
+                  ) : result === 'failed' ? (
+                    <Bot>We couldn’t confirm your request. Please WhatsApp us directly.</Bot>
+                  ) : result === 'partial' ? (
+                    <Bot>We saved your number but couldn’t confirm your business details. Please WhatsApp us to add them.</Bot>
+                  ) : (
+                    <div className="wx-bot wx-done">
+                      <span className="wx-done-tick" aria-hidden="true">
+                        <Check size={20} strokeWidth={3} />
+                      </span>
+                      <span>
+                        <strong>Request received</strong>
+                        {start
+                          ? `${who} from our team will WhatsApp you on ${shownNumber} ${START[start].done}`
+                          : `${who} from our team will WhatsApp you on ${shownNumber} with ${cfg.done(plural ?? 'businesses like yours', need)} ${cfg.doneTail}.`}
+                      </span>
+                    </div>
+                  )}
                   <Bot>
-                    Rather talk now?{' '}
+                    {result === 'saved' && 'Rather talk now? '}
                     <a href={talkNowUrl} target="_blank" rel="noopener noreferrer" className="wdl-inline-link" onClick={() => step('whatsapp_now', props())}>
                       WhatsApp us
                     </a>
@@ -980,7 +992,7 @@ export default function ExamplesChat({ variant = 'website', page, nudge = true }
               </button>
             </form>
           )}
-          {stage === 'done' && !typing && (
+          {stage === 'done' && result && !saving && !typing && (
             <div className="wx-foot">
               <button type="button" className="dd-btn dd-btn-secondary wx-back-page" onClick={() => setOpen(false)}>
                 Back to the page
